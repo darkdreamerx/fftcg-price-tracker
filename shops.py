@@ -752,5 +752,9 @@ def parse_cc_list(html, base):
 
 
 def search_crystal_commerce(base, query, ctx):
-    html = get_text("%s/products/search?q=%s&c=1" % (base, urllib.parse.quote(query)), ctx)
+    url = "%s/products/search?q=%s&c=1" % (base, urllib.parse.quote(query))
+    try:
+        html = get_text(url, ctx)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("HTTP %d" % e.code)
     return parse_cc_list(html, base)

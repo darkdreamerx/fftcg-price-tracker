@@ -335,13 +335,15 @@ async function webSearch(id, subtype) {
   const st = d.stats || {};
   const notes = [st.other_cards ? `${st.other_cards} other card(s) skipped` : '', st.blocked ? `${st.blocked} page(s) blocked us` : '', st.no_price ? `${st.no_price} page(s) had no readable price` : ''].filter(Boolean).join(', ');
   $('#d-webmsg').textContent = `Checked ${d.shops} shop(s) from ${d.searched} web results: ${d.results.length} listing(s) for this ${subtype === 'Foil' ? 'foil ' : ''}card.` + (notes ? ` (${notes})` : '');
-  if (!d.results.length) { $('#d-webres').innerHTML = ''; return; }
-  $('#d-webres').innerHTML = `<table style="margin:8px 0"><tbody>${d.results.map((r, i) => `<tr data-u="${esc(r.url)}" style="${r.relevant ? '' : 'opacity:.55'}">
+  const details = (d.report || []).length ? `<details class="note" style="margin:6px 0"><summary style="cursor:pointer">Details: what each shop answered</summary>
+    <table style="margin:6px 0"><tbody>${d.report.map(r => `<tr><td>${esc(r.shop)}</td><td class="note">${esc(r.how)}</td><td class="${r.outcome.startsWith('found') ? 'up' : 'note'}" style="white-space:normal">${esc(r.outcome)}</td></tr>`).join('')}</tbody></table></details>` : '';
+  if (!d.results.length) { $('#d-webres').innerHTML = details; return; }
+  $('#d-webres').innerHTML = details + `<table style="margin:8px 0"><tbody>${d.results.map((r, i) => `<tr data-u="${esc(r.url)}" style="${r.relevant ? '' : 'opacity:.55'}">
       <td>${esc(r.shop)}</td><td class="name note">${esc(r.title)}${r.relevant ? '' : ' <span class="pill">may not be this card</span>'}</td>
       <td class="r"><b>${money(r.price_usd)}</b>${r.currency !== 'USD' ? ` <span class="muted">(${esc(r.currency)} ${Number(r.price).toFixed(2)})</span>` : ''}</td>
       <td>${r.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td>
       <td>${r.tracked ? '<span class="note">Tracked</span>' : `<button class="btn small" data-track="${esc('https://' + r.shop)}">Track shop daily</button>`}</td></tr>`).join('')}</tbody></table>`;
-  document.querySelectorAll('#d-webres tr').forEach(tr => tr.onclick = e => { if (!e.target.dataset.track) window.open(tr.dataset.u, '_blank'); });
+  document.querySelectorAll('#d-webres tr[data-u]').forEach(tr => tr.onclick = e => { if (!e.target.dataset.track) window.open(tr.dataset.u, '_blank'); });
   document.querySelectorAll('#d-webres [data-track]').forEach(b => b.onclick = async e => {
     e.stopPropagation(); await post('/api/shops', { url: b.dataset.track }); b.outerHTML = '<span class="note">Added</span>';
   });

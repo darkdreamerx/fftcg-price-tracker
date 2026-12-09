@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"
@@ -543,15 +543,25 @@ def web_search(product_id, subtype):
         return ("FOIL" in t) == (subtype == "Foil")
 
     stats = {"blocked": 0, "no_price": 0, "other_cards": 0}
+    report = []  # what each shop answered, shown under "Details"
+    if sealed:
+        shop_queries = [name]
+    else:
+        shop_queries = [base_num, name, number]  # shops' own search boxes differ
 
     def per_host(host):
         hits = by_host[host]
         base = "https://" + host
         listings = []
-        try:
-            platform_name, listings = shops.search_shop(base, shop_query, ctx)
-        except Exception:
-            platform_name = None
+        platform_name = None
+        for sq in shop_queries:
+            try:
+                platform_name, listings = shops.search_shop(base, sq, ctx)
+            except Exception:
+                platform_name = None
+                break
+            if any(relevant(f["title"]) for f in listings):
+                break
         if not platform_name:
             for r in hits[:3]:
                 try:
@@ -578,27 +588,43 @@ def web_search(product_id, subtype):
                         "price_usd": round(f["price"] / rate, 2) if rate else None,
                         "in_stock": bool(f["in_stock"]), "relevant": True,
                         "tracked": host in tracked})
+        report.append({"shop": host, "how": platform_name and (platform_name + " shop search")
+                       or "web page", "outcome": ("found %d" % len(out)) if out else
+                       ("%d listing(s), none for this card" % len(listings)) if listings
+                       else "no price found"})
         return out
 
     hosts = list(by_host)[:30]
 
     def per_cc(base):
-        try:
-            listings = shops.search_crystal_commerce(base, shop_query, ctx)
-        except Exception:
-            stats["blocked"] += 1
-            return []
         host = urllib.parse.urlparse(base).netloc
+        listings, seen_any, error = [], 0, None
+        for sq in shop_queries:
+            try:
+                got = shops.search_crystal_commerce(base, sq, ctx)
+            except Exception as e:
+                error = str(e)
+                break
+            seen_any += len(got)
+            listings = [f for f in got if relevant(f["title"])]
+            if listings:
+                break
+        if error and not listings:
+            stats["blocked"] += 1
+            report.append({"shop": host, "how": "Crystal Commerce shop search",
+                           "outcome": "couldn't search: %s" % error})
+            return []
         out = []
         for f in listings:
-            if not relevant(f["title"]):
-                continue
             cur = f.get("currency") or "USD"
             rate = 1.0 if cur == "USD" else rates.get(cur)
             out.append({"shop": host, "url": f["url"], "title": f["title"],
                         "price": f["price"], "currency": cur,
                         "price_usd": round(f["price"] / rate, 2) if rate else None,
                         "in_stock": bool(f["in_stock"]), "relevant": True, "tracked": True})
+        report.append({"shop": host, "how": "Crystal Commerce shop search",
+                       "outcome": ("found %d" % len(out)) if out else
+                       "%d result(s), none for this card" % seen_any})
         return out
 
     cc_bases = sorted({shops.normalize_url(s["url"])[0] for s in shop_list()
@@ -613,7 +639,8 @@ def web_search(product_id, subtype):
     found.sort(key=lambda f: (not f["in_stock"],
                               f["price_usd"] if f["price_usd"] is not None else 1e9))
     return {"query": " | ".join(queries), "searched": len(results), "shops": len(hosts),
-            "results": found, "stats": stats}
+            "results": found, "stats": stats,
+            "report": sorted(report, key=lambda r: (not r["outcome"].startswith("found"), r["shop"]))}
 
 
 def shop_list():
