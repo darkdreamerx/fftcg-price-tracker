@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.5.4"
+APP_VERSION = "1.6.0"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"
@@ -158,6 +158,20 @@ def meta_get(key, default=None):
 
 def meta_set(key, value):
     x("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, str(value)))
+
+
+def scraper_settings():
+    """Hand the ScraperAPI key and this month's usage to shops.py."""
+    month = time.strftime("%Y-%m")
+    used = int(meta_get("scraper_used", "0") or 0) if meta_get("scraper_month") == month else 0
+    shops.SCRAPER.update(key=meta_get("scraper_key") or "",
+                         limit=int(meta_get("scraper_limit", "1000") or 0),
+                         used=used, month=month, save=save_scraper_use)
+
+
+def save_scraper_use(month, used):
+    meta_set("scraper_month", month)
+    meta_set("scraper_used", used)
 
 
 # ---------------------------------------------------------------------- fetch
@@ -933,7 +947,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/shops":
                 self.send_json(shop_list())
             elif path == "/api/settings":
-                self.send_json({"has_brave_key": bool(meta_get("brave_key"))})
+                scraper_settings()
+                self.send_json({"has_brave_key": bool(meta_get("brave_key")),
+                                "has_scraper_key": bool(meta_get("scraper_key")),
+                                "scraper_limit": shops.SCRAPER["limit"],
+                                "scraper_used": shops.SCRAPER["used"]})
             elif path == "/api/update":
                 self.send_json(check_update())
             elif path == "/api/websearch":
@@ -1007,6 +1025,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/settings":
                 if "brave_key" in data:
                     meta_set("brave_key", (data["brave_key"] or "").strip())
+                if "scraper_key" in data:
+                    meta_set("scraper_key", (data["scraper_key"] or "").strip())
+                if "scraper_limit" in data:
+                    meta_set("scraper_limit", max(0, int(data["scraper_limit"] or 0)))
+                scraper_settings()
                 self.send_json({"ok": True})
             elif path == "/api/update":
                 apply_update()
@@ -1051,6 +1074,7 @@ def main():
         sys.exit(1)
     move_old_data()
     init_db()
+    scraper_settings()
     server = None
     # After an update the old copy may need a moment to let go of the port.
     for _ in range(20 if os.environ.get("FFTCG_RESTART") == "1" else 1):

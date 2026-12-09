@@ -111,6 +111,45 @@ class SlowDown(Exception):
     """The shop kept answering 429 Too Many Requests."""
 
 
+# Optional scraping service (ScraperAPI). Only used when a shop refuses us
+# directly (403 Forbidden, 429 Too Many Requests, 503), and only up to the
+# monthly limit the user set. The app fills these in from its settings.
+SCRAPER = {"key": "", "limit": 0, "used": 0, "month": "", "save": None}
+SCRAPER_RETRY = (403, 429, 503)
+SCRAPER_API = "https://api.scraperapi.com/?api_key=%s&url=%s"
+_scraper_lock = __import__("threading").Lock()
+
+
+def via_scraper(url, ctx, accept="text/html", limit=3_000_000):
+    """Fetch url through ScraperAPI. Returns bytes, or None when no key is set
+    or this month's limit is used up."""
+    month = time.strftime("%Y-%m")
+    with _scraper_lock:
+        if not SCRAPER["key"]:
+            return None
+        if SCRAPER["month"] != month:
+            SCRAPER.update(month=month, used=0)
+        if SCRAPER["limit"] and SCRAPER["used"] >= SCRAPER["limit"]:
+            return None
+        SCRAPER["used"] += 1
+        used = SCRAPER["used"]
+    if SCRAPER["save"]:
+        try:
+            SCRAPER["save"](month, used)
+        except Exception:
+            pass
+    api = SCRAPER_API % (
+        urllib.parse.quote(SCRAPER["key"], safe=""), urllib.parse.quote(url, safe=""))
+    req = urllib.request.Request(api, headers={"Accept": accept})
+    try:
+        with urllib.request.urlopen(req, timeout=70, context=ctx) as resp:
+            return resp.read(limit)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError("the ScraperAPI key was not accepted, or its credits are used up")
+        raise
+
+
 _last_hit = {}
 _pace_lock = __import__("threading").Lock()
 
@@ -139,6 +178,10 @@ def get_json(url, ctx, tries=2):
             with urllib.request.urlopen(req, timeout=40, context=ctx) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            if e.code in SCRAPER_RETRY and (e.code != 429 or not backoff):
+                body = via_scraper(url, ctx, "application/json")
+                if body is not None:
+                    return json.loads(body.decode("utf-8"))
             if e.code == 429:
                 if not backoff:
                     raise SlowDown()
@@ -461,8 +504,15 @@ TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
 def get_text(url, ctx, limit=3_000_000):
     req = urllib.request.Request(url, headers={"User-Agent": PAGE_UA,
                                                "Accept": "text/html,application/json"})
-    with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
-        return resp.read(limit).decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+            return resp.read(limit).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code in SCRAPER_RETRY:
+            body = via_scraper(url, ctx, "text/html,application/json", limit)
+            if body is not None:
+                return body.decode("utf-8", "replace")
+        raise
 
 
 def _walk(node):

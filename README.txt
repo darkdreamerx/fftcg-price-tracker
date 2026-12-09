@@ -48,6 +48,10 @@ WHAT IT DOES
   From the results you can add any shop to your daily list in one click. Paste any shop's web address in the
   Shops tab to add it. Works with Shopify and WooCommerce shops, which covers
   most small card shops. Other currencies are converted to USD.
+* Scraping service (optional): when a shop blocks the app or answers "too
+  many requests", the app can fetch that page through ScraperAPI instead
+  (scraperapi.com, free plan: 1,000 pages a month). Paste the key in the
+  Shops tab and set a monthly limit so it never goes over.
 * Watch list: set a target price and get a desktop notification when the
   market price reaches it.
 

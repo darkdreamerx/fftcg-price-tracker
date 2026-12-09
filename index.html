@@ -367,6 +367,19 @@ async function loadLiveBox() {
     <a class="links" href="https://brave.com/search/api/" target="_blank" rel="noopener" style="color:var(--accent)">sign up for a key ↗</a> (the free monthly credit covers about 1,000 searches), then paste the key here.</p>
     <div class="row"><input id="braveKey" type="password" placeholder="${st.has_brave_key ? 'Key saved. Paste a new one to replace it' : 'Paste your Brave Search API key'}" style="flex:1;min-width:280px">
     <button class="btn" id="braveSave">Save key</button>${st.has_brave_key ? '<button class="btn" id="braveClear">Remove key</button>' : ''}</div>`;
+  $('#liveBox').insertAdjacentHTML('beforeend', `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0 12px">
+    <b style="font-size:15px">Scraping service ${st.has_scraper_key ? '<span class="up" style="font-size:13px">· on</span>' : '<span class="muted" style="font-size:13px">· off</span>'}</b>
+    <p class="note" style="margin:6px 0">Optional. When a shop refuses the app (blocked, or "too many requests"), the app can ask <a href="https://www.scraperapi.com/" target="_blank" rel="noopener" style="color:var(--accent)">ScraperAPI ↗</a> to fetch the page instead. The free plan gives 1,000 page fetches a month, and each refused page costs one.
+    ${st.has_scraper_key ? `Used this month: <span style="color:var(--text)">${st.scraper_used}</span>${st.scraper_limit ? ` of ${st.scraper_limit}` : ''}.` : ''}</p>
+    <div class="row"><input id="scraperKey" type="password" placeholder="${st.has_scraper_key ? 'Key saved. Paste a new one to replace it' : 'Paste your ScraperAPI key'}" style="flex:1;min-width:280px">
+    <label class="note" style="display:flex;align-items:center;gap:6px">Monthly limit <input class="num" id="scraperLimit" type="number" min="0" step="100" value="${st.scraper_limit}"></label>
+    <button class="btn" id="scraperSave">Save</button>${st.has_scraper_key ? '<button class="btn" id="scraperClear">Remove key</button>' : ''}</div>`);
+  $('#scraperSave').onclick = async () => {
+    const body = { scraper_limit: +$('#scraperLimit').value || 0 };
+    if ($('#scraperKey').value.trim()) body.scraper_key = $('#scraperKey').value;
+    await post('/api/settings', body); loadLiveBox();
+  };
+  if ($('#scraperClear')) $('#scraperClear').onclick = async () => { await post('/api/settings', { scraper_key: '' }); loadLiveBox(); };
   $('#braveSave').onclick = async () => { await post('/api/settings', { brave_key: $('#braveKey').value }); loadLiveBox(); };
   if ($('#braveClear')) $('#braveClear').onclick = async () => { await post('/api/settings', { brave_key: '' }); loadLiveBox(); };
 }
