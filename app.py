@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"

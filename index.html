@@ -31,7 +31,8 @@
   .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   input, select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
                   border-radius: 8px; padding: 7px 10px; font: inherit; }
-  input[type=search] { min-width: 260px; flex: 1; }
+  input[type=search] { flex: 1 1 100%; min-width: 0; font-size: 15px; padding: 10px 12px; }
+  .filters select { flex: 1 1 170px; min-width: 0; }
   input.num { width: 90px; }
   table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; }
   th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -93,7 +94,7 @@
 
   <section id="tab-browse">
     <div class="filters">
-      <input type="search" id="f-search" placeholder="Search name, card number, set, job... (e.g. Sephiroth 3-039R)">
+      <input type="search" id="f-search" placeholder="Search by name, card number or set, e.g. Sephiroth 3-039R">
       <select id="f-kind"><option value="">Singles and sealed</option><option value="singles">Singles only</option><option value="sealed">Sealed only</option></select>
       <select id="f-set"><option value="">All sets</option></select>
       <select id="f-rarity"><option value="">Any rarity</option></select>
