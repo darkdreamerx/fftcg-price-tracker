@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"
@@ -380,10 +380,12 @@ def ps_quote(s):
 
 # --------------------------------------------------------------------- shops
 
-def refresh_shops(only_id=None):
+def refresh_shops(only_id=None, only_ids=None):
     """Read every shop (or one) and match its listings to products."""
     # A full check is skipped if one is already running; a single new shop waits its turn.
-    if not shop_lock.acquire(blocking=bool(only_id)):
+    if only_id:
+        only_ids = [only_id]
+    if not shop_lock.acquire(blocking=bool(only_ids)):
         return
     shop_state.update(running=True, message="Checking shops...")
     try:
@@ -398,8 +400,9 @@ def refresh_shops(only_id=None):
             meta_set("fx_rates", json.dumps(rates))
         else:
             rates = json.loads(meta_get("fx_rates") or "{}")
-        targets = q("SELECT * FROM shops" + (" WHERE id=?" if only_id else ""),
-                    (only_id,) if only_id else ())
+        targets = q("SELECT * FROM shops") if not only_ids else [
+            s for s in q("SELECT * FROM shops") if s["id"] in set(only_ids)]
+        slowed = []
         day = date.today().isoformat()
         done = [0]
 
@@ -438,6 +441,11 @@ def refresh_shops(only_id=None):
                   "listings=?, matched=? WHERE id=?",
                   (name, platform_name, currency, now_iso(), note, len(items), len(rows),
                    shop["id"]))
+            except shops.SlowDown:
+                slowed.append(shop["id"])
+                x("UPDATE shops SET status=? WHERE id=?",
+                  ("Busy: the shop asked us to slow down, trying again in 20 minutes "
+                   "(earlier prices kept)", shop["id"]))
             except shops.CrystalCommerceShop:
                 x("UPDATE shops SET last_run=?, platform=?, status=?, matched=0 WHERE id=?",
                   (now_iso(), "Crystal Commerce",
@@ -450,10 +458,12 @@ def refresh_shops(only_id=None):
                 done[0] += 1
 
         from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(process, targets))
-        if not only_id:
+        if not only_ids:
             meta_set("shops_last_run", now_iso())
+        if slowed:
+            threading.Timer(20 * 60, refresh_shops, kwargs={"only_ids": slowed}).start()
         check_watch_list()
         shop_state["message"] = "Shop prices updated."
     finally:

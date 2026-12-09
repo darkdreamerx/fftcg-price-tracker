@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 USER_AGENT = "Mozilla/5.0 (compatible; FFTCGPriceTracker/1.1; personal price checker)"
-GAP = 0.6  # seconds between requests to the same shop
+GAP = 1.2  # seconds between requests to the same shop
 MAX_PAGES = 60  # 250 products per page -> up to 15,000 products per collection
 SCAN_PAGES = 20  # pages to scan when a shop has no Final Fantasy collection
 
@@ -107,26 +107,55 @@ SPECIAL_RE = re.compile(r"full\s*art|alternate|alt\.?\s*art|promo|\bjp\b|japanes
 
 # ------------------------------------------------------------------ http
 
+class SlowDown(Exception):
+    """The shop kept answering 429 Too Many Requests."""
+
+
+_last_hit = {}
+_pace_lock = __import__("threading").Lock()
+
+
+def _pace(url):
+    """At most one request per GAP seconds to the same website."""
+    host = urllib.parse.urlparse(url).netloc
+    with _pace_lock:
+        wait = _last_hit.get(host, 0) + GAP - time.time()
+        _last_hit[host] = max(time.time(), _last_hit.get(host, 0) + GAP)
+    if wait > 0:
+        time.sleep(wait)
+
+
 def get_json(url, ctx, tries=2):
+    """Fetch JSON. On "429 Too Many Requests" back off and retry (several times
+    when tries > 1); quick one-shot callers (tries=1) give up straight away."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
                                                "Accept": "application/json"})
     last = None
-    for _ in range(tries):
+    backoff = [5, 20, 60, 120] if tries > 1 else []
+    attempts = 0
+    while True:
+        _pace(url)
         try:
             with urllib.request.urlopen(req, timeout=40, context=ctx) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            time.sleep(GAP)
-            return data
+                return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            last = e
             if e.code == 429:
-                time.sleep(10)
+                if not backoff:
+                    raise SlowDown()
+                wait = backoff.pop(0)
+                try:
+                    wait = max(wait, min(int(e.headers.get("Retry-After") or 0), 180))
+                except ValueError:
+                    pass
+                time.sleep(wait)
                 continue
             raise
         except Exception as e:  # timeouts etc.
             last = e
+            attempts += 1
+            if attempts >= tries:
+                raise last
             time.sleep(2)
-    raise last
 
 
 def normalize_url(url):
@@ -294,8 +323,10 @@ def read_shop(url, ctx, progress=None):
     meta = None
     try:
         meta = get_json(base + "/meta.json", ctx)
+    except SlowDown:
+        raise
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 429):
+        if e.code in (401, 403):
             raise RuntimeError("the shop blocked automated price checks (HTTP %d)" % e.code)
     except Exception:
         pass
