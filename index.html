@@ -56,7 +56,14 @@
   .overlay.on { display: flex; }
   .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(900px, 100%); padding: 22px; position: relative; }
   .modal .close { position: absolute; right: 14px; top: 10px; background: none; border: 0; color: var(--muted); font-size: 22px; cursor: pointer; }
-  .detail { display: grid; grid-template-columns: 220px 1fr; gap: 22px; }
+  .detail { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 22px; }
+  .detail > div { min-width: 0; }
+  .modal table { table-layout: auto; }
+  .modal td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+  .modal td.r, .modal td.nw { white-space: nowrap; overflow-wrap: normal; }
+  .modal td.name { min-width: 0; }
+  .modal td.shop { min-width: 110px; }
+  .tablewrap { overflow-x: auto; border-radius: 10px; }
   .detail img { width: 100%; border-radius: 8px; background: var(--panel2); }
   .detail h2 { margin: 0 0 4px; font-size: 20px; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 10px 0; color: var(--muted); }
@@ -135,6 +142,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const money = v => v == null ? '<span class="muted">-</span>' : '$' + Number(v).toFixed(2);
+const host = s => esc(s).replace(/\./g, '.<wbr>');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api = async (path, opts = {}) => {
   opts.headers = Object.assign({ 'X-FFTCG': '1' }, opts.headers || {});
@@ -241,7 +249,7 @@ function renderBrowse() {
       <td class="r">${change(r.change7)}</td><td class="r">${change(r.change30)}</td></tr>`).join('');
   const more = state.rows.length < state.total ? `<button class="btn" id="more">Show more</button>` : '';
   $('#browseBody').innerHTML = `<div class="count">${state.total.toLocaleString()} result(s). Click a column to sort, or a row for details.</div>
-    <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><div class="row">${more}</div>`;
+    <div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><div class="row">${more}</div>`;
   document.querySelectorAll('#browseBody th[data-sort]').forEach(th => th.onclick = () => {
     const k = th.dataset.sort;
     if (state.sort === k) state.order = state.order === 'asc' ? 'desc' : 'asc';
@@ -320,9 +328,9 @@ function shopTable(list, subtype) {
   const rows = (list || []).filter(l => l.subtype === subtype);
   if (!rows.length) return `<p class="note">No shop listings found for this ${subtype === 'Foil' ? 'foil ' : ''}item yet. Add shops in the Shops tab.</p>`;
   return `<b>Shop prices</b><table style="margin:8px 0 4px"><tbody>${rows.map(l => `<tr onclick="window.open('${esc(l.url)}','_blank')">
-      <td>${esc(l.shop)}</td><td class="name note">${esc(l.title)}</td>
+      <td class="shop">${host(l.shop)}</td><td class="name note">${esc(l.title)}</td>
       <td class="r"><b>${money(l.price_usd)}</b>${l.currency !== 'USD' ? ` <span class="muted">(${esc(l.currency)} ${Number(l.price).toFixed(2)})</span>` : ''}</td>
-      <td>${l.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td></tr>`).join('')}</tbody></table>
+      <td class="nw">${l.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td></tr>`).join('')}</tbody></table>
     <p class="note">Shop prices checked ${esc(rows[0].day)}. Click a row to open the shop.</p>`;
 }
 
@@ -337,13 +345,13 @@ async function webSearch(id, subtype) {
   const notes = [st.other_cards ? `${st.other_cards} other card(s) skipped` : '', st.blocked ? `${st.blocked} page(s) blocked us` : '', st.no_price ? `${st.no_price} page(s) had no readable price` : ''].filter(Boolean).join(', ');
   $('#d-webmsg').textContent = `Checked ${d.shops} shop(s) from ${d.searched} web results: ${d.results.length} listing(s) for this ${subtype === 'Foil' ? 'foil ' : ''}card.` + (notes ? ` (${notes})` : '');
   const details = (d.report || []).length ? `<details class="note" style="margin:6px 0"><summary style="cursor:pointer">Details: what each shop answered</summary>
-    <table style="margin:6px 0"><tbody>${d.report.map(r => `<tr><td>${esc(r.shop)}</td><td class="note">${esc(r.how)}</td><td class="${r.outcome.startsWith('found') ? 'up' : 'note'}" style="white-space:normal">${esc(r.outcome)}</td></tr>`).join('')}</tbody></table></details>` : '';
+    <table style="margin:6px 0"><tbody>${d.report.map(r => `<tr><td class="shop">${host(r.shop)}</td><td class="note">${esc(r.how)}</td><td class="${r.outcome.startsWith('found') ? 'up' : 'note'}" style="white-space:normal">${esc(r.outcome)}</td></tr>`).join('')}</tbody></table></details>` : '';
   if (!d.results.length) { $('#d-webres').innerHTML = details; return; }
   $('#d-webres').innerHTML = details + `<table style="margin:8px 0"><tbody>${d.results.map((r, i) => `<tr data-u="${esc(r.url)}" style="${r.relevant ? '' : 'opacity:.55'}">
-      <td>${esc(r.shop)}</td><td class="name note">${esc(r.title)}${r.relevant ? '' : ' <span class="pill">may not be this card</span>'}</td>
+      <td class="shop">${host(r.shop)}</td><td class="name note">${esc(r.title)}${r.relevant ? '' : ' <span class="pill">may not be this card</span>'}</td>
       <td class="r"><b>${money(r.price_usd)}</b>${r.currency !== 'USD' ? ` <span class="muted">(${esc(r.currency)} ${Number(r.price).toFixed(2)})</span>` : ''}</td>
-      <td>${r.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td>
-      <td>${r.tracked ? '<span class="note">Tracked</span>' : `<button class="btn small" data-track="${esc('https://' + r.shop)}">Track shop daily</button>`}</td></tr>`).join('')}</tbody></table>`;
+      <td class="nw">${r.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td>
+      <td class="nw">${r.tracked ? '<span class="note">Tracked</span>' : `<button class="btn small" data-track="${esc('https://' + r.shop)}">Track shop daily</button>`}</td></tr>`).join('')}</tbody></table>`;
   document.querySelectorAll('#d-webres tr[data-u]').forEach(tr => tr.onclick = e => { if (!e.target.dataset.track) window.open(tr.dataset.u, '_blank'); });
   document.querySelectorAll('#d-webres [data-track]').forEach(b => b.onclick = async e => {
     e.stopPropagation(); await post('/api/shops', { url: b.dataset.track }); b.outerHTML = '<span class="note">Added</span>';
