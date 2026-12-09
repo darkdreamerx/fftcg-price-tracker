@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FF TCG Price Tracker</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171b24; --panel2: #1e2330; --line: #2a3040;
+    --text: #e7e9ee; --muted: #8b93a7; --accent: #6ea8fe; --up: #4cc38a; --down: #ef6b6b;
+    --warn: #f2c14e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px;
+           background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  nav { display: flex; gap: 4px; margin-left: 12px; }
+  nav button { background: none; border: 0; color: var(--muted); padding: 8px 12px; border-radius: 8px;
+               font: inherit; cursor: pointer; position: relative; }
+  nav button.on { color: var(--text); background: var(--panel2); }
+  .badge { background: var(--down); color: #fff; border-radius: 10px; font-size: 11px; padding: 0 6px; margin-left: 6px; }
+  .status { margin-left: auto; color: var(--muted); font-size: 12.5px; text-align: right; }
+  .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+         padding: 7px 12px; font: inherit; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #0b1020; border-color: var(--accent); font-weight: 600; }
+  .btn.small { padding: 3px 8px; font-size: 12.5px; }
+  main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  input, select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+                  border-radius: 8px; padding: 7px 10px; font: inherit; }
+  input[type=search] { min-width: 260px; flex: 1; }
+  input.num { width: 90px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 550; font-size: 12.5px; cursor: pointer; user-select: none; background: var(--panel2); }
+  th.sorted { color: var(--text); }
+  td.name { white-space: normal; min-width: 200px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--panel2); }
+  .r { text-align: right; font-variant-numeric: tabular-nums; }
+  .thumb { width: 34px; height: 47px; object-fit: cover; border-radius: 3px; background: var(--panel2); display: block; }
+  .up { color: var(--up); } .down { color: var(--down); } .muted { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; background: var(--panel2); font-size: 12px; color: var(--muted); }
+  .count { color: var(--muted); margin: 10px 2px; }
+  .empty { padding: 50px; text-align: center; color: var(--muted); background: var(--panel); border-radius: 10px; }
+  .stats { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; min-width: 170px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat > span { color: var(--muted); font-size: 12.5px; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: flex-start;
+             justify-content: center; padding: 40px 16px; overflow: auto; z-index: 10; }
+  .overlay.on { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(900px, 100%); padding: 22px; position: relative; }
+  .modal .close { position: absolute; right: 14px; top: 10px; background: none; border: 0; color: var(--muted); font-size: 22px; cursor: pointer; }
+  .detail { display: grid; grid-template-columns: 220px 1fr; gap: 22px; }
+  .detail img { width: 100%; border-radius: 8px; background: var(--panel2); }
+  .detail h2 { margin: 0 0 4px; font-size: 20px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 10px 0; color: var(--muted); }
+  .kv b { color: var(--text); font-weight: 500; }
+  .prices { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+  .prices .stat { min-width: 120px; padding: 8px 12px; }
+  .prices .stat b { font-size: 17px; }
+  .chart { background: var(--panel2); border-radius: 10px; padding: 10px; margin: 12px 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .links a { color: var(--accent); margin-right: 14px; text-decoration: none; }
+  .note { color: var(--muted); font-size: 12.5px; }
+  .banner { background: #3a2f12; border: 1px solid var(--warn); color: var(--warn); padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; }
+  .banner.err { background: #3a1616; border-color: var(--down); color: #ffb1b1; }
+  .progress { height: 3px; background: var(--accent); transition: width .4s; position: fixed; top: 0; left: 0; z-index: 20; }
+  @media (max-width: 700px) { .detail { grid-template-columns: 1fr; } header { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<div class="progress" id="progress" style="width:0"></div>
+<header>
+  <h1>FF TCG Price Tracker</h1>
+  <nav>
+    <button data-tab="browse" class="on">Browse</button>
+    <button data-tab="collection">My collection</button>
+    <button data-tab="watch">Watch list <span id="alertBadge"></span></button>
+    <button data-tab="shops">Shops</button>
+  </nav>
+  <div class="status" id="status">Loading...</div>
+  <button class="btn primary" id="appUpdateBtn" hidden title="A new version of this app is available">Update app</button>
+  <button class="btn" id="refreshBtn" title="Check for new prices now">Update prices</button>
+</header>
+
+<main>
+  <div id="banner"></div>
+
+  <section id="tab-browse">
+    <div class="filters">
+      <input type="search" id="f-search" placeholder="Search name, card number, set, job... (e.g. Sephiroth 3-039R)">
+      <select id="f-kind"><option value="">Singles and sealed</option><option value="singles">Singles only</option><option value="sealed">Sealed only</option></select>
+      <select id="f-set"><option value="">All sets</option></select>
+      <select id="f-rarity"><option value="">Any rarity</option></select>
+      <select id="f-element"><option value="">Any element</option></select>
+      <select id="f-type"><option value="">Any card type</option></select>
+      <select id="f-finish"><option value="">Any finish</option></select>
+      <input class="num" id="f-min" type="number" min="0" step="0.01" placeholder="Min $">
+      <input class="num" id="f-max" type="number" min="0" step="0.01" placeholder="Max $">
+      <label class="note" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="f-instock"> In stock at a shop</label>
+      <button class="btn" id="f-clear">Clear</button>
+    </div>
+    <div id="browseBody"></div>
+  </section>
+
+  <section id="tab-collection" hidden>
+    <div id="collectionBody"></div>
+  </section>
+
+  <section id="tab-watch" hidden>
+    <div id="watchBody"></div>
+  </section>
+
+  <section id="tab-shops" hidden>
+    <p class="note">The app checks these shops once a day and matches their listings to cards by card number (like 27-001R), or by set and product for sealed items. Prices are converted to USD. Most small card shops run on Shopify, which works; WooCommerce shops work too.</p>
+    <div class="row" style="margin-bottom:14px">
+      <input id="shopUrl" placeholder="Paste a shop's web address, e.g. https://someshop.com" style="flex:1;min-width:300px">
+      <button class="btn primary" id="shopAdd">Add shop</button>
+      <button class="btn" id="shopRefresh">Check all shops now</button>
+    </div>
+    <div class="stat" style="margin:6px 0 16px;max-width:none" id="liveBox"></div>
+    <p class="note">Tip: if a shop sells many games, you can paste the link to its Final Fantasy TCG page (a link containing /collections/...) for faster, more accurate results.</p>
+    <div id="shopsBody"></div>
+  </section>
+</main>
+
+<div class="overlay" id="overlay"><div class="modal" id="modal"></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const money = v => v == null ? '<span class="muted">-</span>' : '$' + Number(v).toFixed(2);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = async (path, opts) => {
+  const r = await fetch(path, opts);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+};
+const post = (path, body) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+const change = v => v == null ? '<span class="muted">-</span>' :
+  `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : 'muted'}">${v > 0 ? '+' : ''}${Number(v).toFixed(2)}</span>`;
+
+let state = { sort: 'market', order: 'desc', offset: 0, rows: [], total: 0 };
+let currentTab = 'browse';
+
+// ------------------------------------------------------------------ tabs
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t) {
+  currentTab = t;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  ['browse', 'collection', 'watch', 'shops'].forEach(n => $('#tab-' + n).hidden = n !== t);
+  if (t === 'shops') loadShops();
+  if (t === 'collection') loadCollection();
+  if (t === 'watch') { loadWatch(); post('/api/watch/seen').then(loadStatus); }
+}
+
+// ---------------------------------------------------------------- status
+let wasRunning = false, wasShopRunning = false;
+async function loadStatus() {
+  const s = await api('/api/status');
+  const r = s.refresh;
+  $('#progress').style.width = r.running ? Math.max(r.progress, 3) + '%' : '0';
+  $('#refreshBtn').disabled = r.running;
+  let text = s.price_day ? `Prices from ${s.price_day} · ${s.products.toLocaleString()} products · ${s.history_days} day(s) of history`
+                         : 'No prices yet';
+  if (r.running) text = r.message;
+  else if (s.shops.running) text = s.shops.message;
+  if (currentTab === 'shops' && (s.shops.running || wasShopRunning)) loadShops();
+  wasShopRunning = s.shops.running;
+  $('#status').textContent = text;
+  $('#alertBadge').innerHTML = s.new_alerts ? `<span class="badge">${s.new_alerts}</span>` : '';
+  let banner = '';
+  if (r.error) banner = `<div class="banner err">${esc(r.error)}. Then press "Update prices".</div>`;
+  else if (!s.price_day && r.running) banner = `<div class="banner">First run: downloading every Final Fantasy TCG set. This takes a minute or two.</div>`;
+  $('#banner').innerHTML = banner;
+  if (wasRunning && !r.running) { await loadFilters(); reload(); }
+  wasRunning = r.running;
+  return s;
+}
+$('#refreshBtn').onclick = async () => { await post('/api/refresh', {force: false}); wasRunning = true; loadStatus(); };
+setInterval(loadStatus, 2500);
+
+// --------------------------------------------------------------- filters
+async function loadFilters() {
+  const f = await api('/api/filters');
+  const fill = (sel, items, label, val = x => x, text = x => x) => {
+    const el = $(sel), cur = el.value;
+    el.innerHTML = `<option value="">${label}</option>` + items.map(i => `<option value="${esc(val(i))}">${esc(text(i))}</option>`).join('');
+    el.value = cur;
+  };
+  fill('#f-set', f.sets, 'All sets', s => s.group_id, s => s.abbreviation && /^\d+$/.test(s.abbreviation) ? `${s.name} (Opus ${s.abbreviation})` : s.name);
+  fill('#f-rarity', f.rarities.filter(r => r !== 'None'), 'Any rarity');
+  fill('#f-element', f.elements, 'Any element');
+  fill('#f-type', f.types, 'Any card type');
+  fill('#f-finish', f.finishes, 'Any finish');
+}
+const filterIds = ['search', 'kind', 'set', 'rarity', 'element', 'type', 'finish', 'min', 'max'];
+let debounce;
+filterIds.forEach(id => $('#f-' + id).addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(reload, 250); }));
+$('#f-instock').onchange = reload;
+$('#f-clear').onclick = () => { filterIds.forEach(id => $('#f-' + id).value = ''); $('#f-instock').checked = false; reload(); };
+
+// ---------------------------------------------------------------- browse
+const columns = [
+  ['', null], ['Name', 'name'], ['Set', 'set'], ['No.', 'number'], ['Rarity', 'rarity'], ['Element', 'element'],
+  ['Finish', null], ['Low', 'low', 'r'], ['Market', 'market', 'r'], ['Best shop', 'shop', 'r'], ['7 day', 'change7', 'r'], ['30 day', 'change30', 'r']
+];
+function reload() { state.offset = 0; state.rows = []; loadProducts(); }
+async function loadProducts() {
+  const p = new URLSearchParams({ sort: state.sort, order: state.order, offset: state.offset, limit: 200 });
+  filterIds.forEach(id => { const v = $('#f-' + id).value; if (v) p.set(id, v); });
+  if ($('#f-instock').checked) p.set('instock', '1');
+  const d = await api('/api/products?' + p);
+  state.total = d.total;
+  state.rows = state.offset ? state.rows.concat(d.rows) : d.rows;
+  renderBrowse();
+}
+function renderBrowse() {
+  if (!state.rows.length) {
+    $('#browseBody').innerHTML = `<div class="empty">${wasRunning ? 'Downloading prices...' : 'Nothing matches. Try clearing a filter, or press "Update prices" if this is your first run.'}</div>`;
+    return;
+  }
+  const head = columns.map(([label, key, cls]) => {
+    const arrow = state.sort === key ? (state.order === 'asc' ? ' ▲' : ' ▼') : '';
+    return `<th class="${cls || ''} ${state.sort === key ? 'sorted' : ''}" ${key ? `data-sort="${key}"` : ''}>${label}${arrow}</th>`;
+  }).join('');
+  const body = state.rows.map((r, i) => `<tr data-i="${i}">
+      <td><img class="thumb" loading="lazy" onerror="this.style.visibility='hidden'" src="${esc(r.image_url)}" alt=""></td>
+      <td class="name">${esc(r.name)} ${r.is_sealed ? '<span class="pill">Sealed</span>' : ''}</td>
+      <td>${esc(r.set_name)}</td><td>${esc(r.number || '')}</td><td>${esc(r.rarity && r.rarity !== 'None' ? r.rarity : '')}</td>
+      <td>${esc(r.element || '')}</td><td>${esc(r.subtype)}</td>
+      <td class="r">${money(r.low)}</td><td class="r"><b>${money(r.market)}</b></td>
+      <td class="r">${r.best_shop == null ? '<span class="muted">-</span>' : `<span class="${r.market != null && r.best_shop < r.market ? 'up' : ''}">${money(r.best_shop)}</span> <span class="muted" title="Shops with it in stock">(${r.shop_count})</span>`}</td>
+      <td class="r">${change(r.change7)}</td><td class="r">${change(r.change30)}</td></tr>`).join('');
+  const more = state.rows.length < state.total ? `<button class="btn" id="more">Show more</button>` : '';
+  $('#browseBody').innerHTML = `<div class="count">${state.total.toLocaleString()} result(s). Click a column to sort, or a row for details.</div>
+    <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><div class="row">${more}</div>`;
+  document.querySelectorAll('#browseBody th[data-sort]').forEach(th => th.onclick = () => {
+    const k = th.dataset.sort;
+    if (state.sort === k) state.order = state.order === 'asc' ? 'desc' : 'asc';
+    else { state.sort = k; state.order = ['name', 'set', 'number', 'rarity', 'element'].includes(k) ? 'asc' : 'desc'; }
+    reload();
+  });
+  document.querySelectorAll('#browseBody tbody tr').forEach(tr => tr.onclick = () => {
+    const r = state.rows[tr.dataset.i]; openDetail(r.product_id, r.subtype);
+  });
+  if (more) $('#more').onclick = () => { state.offset = state.rows.length; loadProducts(); };
+}
+
+// ---------------------------------------------------------------- detail
+$('#overlay').onclick = e => { if (e.target.id === 'overlay') closeModal(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+function closeModal() { $('#overlay').classList.remove('on'); }
+
+async function openDetail(id, subtype) {
+  const p = await api('/api/product/' + id);
+  const finishes = p.prices.map(x => x.subtype);
+  if (!finishes.includes(subtype)) subtype = finishes[0] || 'Normal';
+  const pr = p.prices.find(x => x.subtype === subtype) || {};
+  const hist = await api(`/api/history?id=${id}&subtype=${encodeURIComponent(subtype)}`);
+  const facts = [['Set', p.set_name], ['Number', p.number], ['Rarity', p.rarity !== 'None' ? p.rarity : ''],
+    ['Element', p.element], ['Type', p.card_type], ['Cost', p.cost], ['Power', p.power], ['Job', p.job], ['Game', p.category]]
+    .filter(f => f[1]).map(f => `<span>${f[0]}</span><b>${esc(f[1])}</b>`).join('');
+  $('#modal').innerHTML = `<button class="close" onclick="closeModal()">×</button>
+    <div class="detail">
+      <div><img src="${esc((p.image_url || '').replace('_200w', '_400w'))}" onerror="this.src='${esc(p.image_url)}'" alt=""></div>
+      <div>
+        <h2>${esc(p.name)}</h2>
+        ${finishes.length > 1 ? `<div class="row">${finishes.map(f => `<button class="btn small ${f === subtype ? 'primary' : ''}" data-f="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}
+        <div class="prices">
+          <div class="stat"><span>Market</span><b>${money(pr.market)}</b></div>
+          <div class="stat"><span>Low</span><b>${money(pr.low)}</b></div>
+          <div class="stat"><span>Mid</span><b>${money(pr.mid)}</b></div>
+          <div class="stat"><span>High</span><b>${money(pr.high)}</b></div>
+        </div>
+        <div class="chart">${chart(hist)}</div>
+        ${shopTable(p.shops, subtype)}
+        <div class="row"><button class="btn" id="d-web">Search the web for this ${p.is_sealed ? 'product' : 'card'}</button><span class="note" id="d-webmsg"></span></div>
+        <div id="d-webres"></div>
+        <div class="kv">${facts}</div>
+        <div class="links">${Object.entries(p.links).filter(l => l[1]).map(([k, v]) => `<a href="${esc(v)}" target="_blank" rel="noopener">${k} ↗</a>`).join('')}</div>
+        <div class="row" style="margin-top:16px">
+          <b style="min-width:120px">Add to collection</b>
+          <input class="num" id="d-qty" type="number" min="1" value="1" title="Quantity">
+          <input class="num" id="d-paid" type="number" min="0" step="0.01" placeholder="Paid $ each">
+          <button class="btn" id="d-add">Add</button>
+        </div>
+        <div class="row">
+          <b style="min-width:120px">Alert me under</b>
+          <input class="num" id="d-target" type="number" min="0" step="0.01" placeholder="Target $" value="${pr.market ? (pr.market * 0.9).toFixed(2) : ''}">
+          <button class="btn" id="d-watch">Watch</button>
+          <span class="note" id="d-msg"></span>
+        </div>
+        ${p.description ? `<p class="note">${esc(p.description)}</p>` : ''}
+      </div>
+    </div>`;
+  $('#d-web').onclick = () => webSearch(id, subtype);
+  document.querySelectorAll('#modal [data-f]').forEach(b => b.onclick = () => openDetail(id, b.dataset.f));
+  $('#d-add').onclick = async () => {
+    await post('/api/collection', { product_id: id, subtype, qty: +$('#d-qty').value || 1, paid: $('#d-paid').value ? +$('#d-paid').value : null });
+    $('#d-msg').textContent = 'Added to your collection.';
+  };
+  $('#d-watch').onclick = async () => {
+    if (!$('#d-target').value) return;
+    await post('/api/watch', { product_id: id, subtype, target: +$('#d-target').value });
+    $('#d-msg').textContent = 'Added to your watch list.';
+    loadStatus();
+  };
+  $('#overlay').classList.add('on');
+}
+
+function shopTable(list, subtype) {
+  const rows = (list || []).filter(l => l.subtype === subtype);
+  if (!rows.length) return `<p class="note">No shop listings found for this ${subtype === 'Foil' ? 'foil ' : ''}item yet. Add shops in the Shops tab.</p>`;
+  return `<b>Shop prices</b><table style="margin:8px 0 4px"><tbody>${rows.map(l => `<tr onclick="window.open('${esc(l.url)}','_blank')">
+      <td>${esc(l.shop)}</td><td class="name note">${esc(l.title)}</td>
+      <td class="r"><b>${money(l.price_usd)}</b>${l.currency !== 'USD' ? ` <span class="muted">(${esc(l.currency)} ${Number(l.price).toFixed(2)})</span>` : ''}</td>
+      <td>${l.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td></tr>`).join('')}</tbody></table>
+    <p class="note">Shop prices checked ${esc(rows[0].day)}. Click a row to open the shop.</p>`;
+}
+
+async function webSearch(id, subtype) {
+  $('#d-webmsg').textContent = 'Searching the web and reading shop pages... (about 10 to 20 seconds)';
+  $('#d-web').disabled = true;
+  const d = await api(`/api/websearch?id=${id}&subtype=${encodeURIComponent(subtype)}`);
+  $('#d-web').disabled = false;
+  if (d.error === 'no_key') { $('#d-webmsg').innerHTML = 'Live web search needs a free Brave Search key. Add it in the Shops tab.'; return; }
+  if (d.error) { $('#d-webmsg').textContent = 'Search failed: ' + d.error; return; }
+  $('#d-webmsg').textContent = `Checked ${d.searched} web result(s), found ${d.results.length} with a price.`;
+  if (!d.results.length) { $('#d-webres').innerHTML = ''; return; }
+  $('#d-webres').innerHTML = `<table style="margin:8px 0"><tbody>${d.results.map((r, i) => `<tr data-u="${esc(r.url)}" style="${r.relevant ? '' : 'opacity:.55'}">
+      <td>${esc(r.shop)}</td><td class="name note">${esc(r.title)}${r.relevant ? '' : ' <span class="pill">may not be this card</span>'}</td>
+      <td class="r"><b>${money(r.price_usd)}</b>${r.currency !== 'USD' ? ` <span class="muted">(${esc(r.currency)} ${Number(r.price).toFixed(2)})</span>` : ''}</td>
+      <td>${r.in_stock ? '<span class="up">In stock</span>' : '<span class="muted">Sold out</span>'}</td>
+      <td>${r.tracked ? '<span class="note">Tracked</span>' : `<button class="btn small" data-track="${esc('https://' + r.shop)}">Track shop daily</button>`}</td></tr>`).join('')}</tbody></table>`;
+  document.querySelectorAll('#d-webres tr').forEach(tr => tr.onclick = e => { if (!e.target.dataset.track) window.open(tr.dataset.u, '_blank'); });
+  document.querySelectorAll('#d-webres [data-track]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); await post('/api/shops', { url: b.dataset.track }); b.outerHTML = '<span class="note">Added</span>';
+  });
+}
+
+// ----------------------------------------------------------------- shops
+let showHidden = false;
+async function loadLiveBox() {
+  const st = await api('/api/settings');
+  $('#liveBox').innerHTML = `<b style="font-size:15px">Live web search ${st.has_brave_key ? '<span class="up" style="font-size:13px">· on</span>' : '<span class="muted" style="font-size:13px">· off</span>'}</b>
+    <p class="note" style="margin:4px 0 8px">Adds a "Search the web" button to every card, which finds shops that aren't on this list and reads their prices. It uses Brave Search:
+    <a class="links" href="https://brave.com/search/api/" target="_blank" rel="noopener" style="color:var(--accent)">sign up for a key ↗</a> (the free monthly credit covers about 1,000 searches), then paste the key here.</p>
+    <div class="row"><input id="braveKey" type="password" placeholder="${st.has_brave_key ? 'Key saved. Paste a new one to replace it' : 'Paste your Brave Search API key'}" style="flex:1;min-width:280px">
+    <button class="btn" id="braveSave">Save key</button>${st.has_brave_key ? '<button class="btn" id="braveClear">Remove key</button>' : ''}</div>`;
+  $('#braveSave').onclick = async () => { await post('/api/settings', { brave_key: $('#braveKey').value }); loadLiveBox(); };
+  if ($('#braveClear')) $('#braveClear').onclick = async () => { await post('/api/settings', { brave_key: '' }); loadLiveBox(); };
+}
+async function loadShops() {
+  loadLiveBox();
+  const all = await api('/api/shops');
+  const dud = s => s.last_run && ((s.status || '').startsWith('Problem') || !s.matched);
+  const hidden = all.filter(dud);
+  const list = showHidden ? all : all.filter(s => !dud(s));
+  const working = all.filter(s => s.matched > 0).length;
+  $('#shopsBody').innerHTML = !list.length ? '<div class="empty">No shops yet. Paste a shop link above.</div>' :
+    `<table><thead><tr><th>Shop</th><th>Website</th><th>Type</th><th>Currency</th><th class="r">FF items matched</th><th>Last checked</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.map(s => `<tr><td><b>${esc(s.name)}</b></td><td><a class="note" href="${esc(s.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(s.url.replace(/^https?:\/\//, ''))}</a></td>
+      <td>${esc(s.platform || '')}</td><td>${esc(s.currency || '')}</td><td class="r">${s.matched ?? '-'}</td>
+      <td class="note">${s.last_run ? new Date(s.last_run).toLocaleString() : '-'}</td>
+      <td class="${(s.status || '').startsWith('Problem') ? 'down' : 'note'}" style="white-space:normal">${esc(s.status || '')}</td>
+      <td><button class="btn small" data-del="${s.id}">Remove</button></td></tr>`).join('')}</tbody></table>`;
+  $('#shopsBody').insertAdjacentHTML('afterbegin', `<div class="count">${working} shop(s) with Final Fantasy TCG prices, ${all.length - working - hidden.length} not checked yet.
+    ${hidden.length ? `<a href="#" id="toggleHidden" style="color:var(--accent)">${showHidden ? 'Hide' : 'Show'} ${hidden.length} shop(s) with nothing found</a>` : ''}</div>`);
+  if ($('#toggleHidden')) $('#toggleHidden').onclick = e => { e.preventDefault(); showHidden = !showHidden; loadShops(); };
+  document.querySelectorAll('#shopsBody [data-del]').forEach(b => b.onclick = async () => {
+    await api('/api/shops?id=' + b.dataset.del, { method: 'DELETE' }); loadShops();
+  });
+}
+$('#shopAdd').onclick = async () => {
+  const url = $('#shopUrl').value.trim(); if (!url) return;
+  try { await post('/api/shops', { url }); $('#shopUrl').value = ''; wasShopRunning = true; loadShops(); }
+  catch (e) { $('#shopsBody').insertAdjacentHTML('afterbegin', `<div class="banner err">${esc(e.message)}</div>`); }
+};
+$('#shopRefresh').onclick = async () => { await post('/api/shops/refresh'); wasShopRunning = true; loadStatus(); };
+
+function chart(hist) {
+  const pts = hist.filter(h => h.market != null);
+  if (pts.length < 2) return `<div class="note" style="padding:20px;text-align:center">Price history builds up each day the app updates. ${pts.length ? 'One day recorded so far.' : ''}</div>`;
+  const W = 600, H = 170, P = 34;
+  const vals = pts.map(p => p.market), lo = Math.min(...vals), hi = Math.max(...vals), span = (hi - lo) || 1;
+  const xs = i => P + i * (W - P - 10) / (pts.length - 1), ys = v => H - 22 - (v - lo) / span * (H - 40);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${xs(i).toFixed(1)},${ys(p.market).toFixed(1)}`).join('');
+  const area = line + `L${xs(pts.length - 1)},${H - 22}L${xs(0)},${H - 22}Z`;
+  const dots = pts.map((p, i) => `<circle cx="${xs(i)}" cy="${ys(p.market)}" r="7" fill="transparent"><title>${p.day}: $${p.market.toFixed(2)}</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Market price history">
+    <path d="${area}" fill="rgba(110,168,254,.12)"/><path d="${line}" fill="none" stroke="#6ea8fe" stroke-width="2"/>
+    <text x="4" y="${ys(hi) + 4}" fill="#8b93a7" font-size="11">$${hi.toFixed(2)}</text>
+    <text x="4" y="${ys(lo) + 4}" fill="#8b93a7" font-size="11">$${lo.toFixed(2)}</text>
+    <text x="${P}" y="${H - 4}" fill="#8b93a7" font-size="11">${pts[0].day}</text>
+    <text x="${W - 10}" y="${H - 4}" fill="#8b93a7" font-size="11" text-anchor="end">${pts[pts.length - 1].day}</text>
+    ${dots}</svg>`;
+}
+
+// ------------------------------------------------------------ collection
+async function loadCollection() {
+  const c = await api('/api/collection');
+  if (!c.rows.length) {
+    $('#collectionBody').innerHTML = `<div class="empty">Your collection is empty. Open any card or product in Browse and press "Add".</div>`;
+    return;
+  }
+  const gain = c.paid ? c.value - c.paid : null;
+  $('#collectionBody').innerHTML = `
+    <div class="stats">
+      <div class="stat"><span>Market value</span><b>${money(c.value)}</b></div>
+      <div class="stat"><span>Items</span><b>${c.count}</b></div>
+      <div class="stat"><span>You paid</span><b>${c.paid ? money(c.paid) : '-'}</b></div>
+      <div class="stat"><span>Gain / loss</span><b>${gain == null ? '-' : change(gain)}</b></div>
+      <div style="margin-left:auto;align-self:center"><a class="btn" href="/api/collection.csv">Export CSV</a></div>
+    </div>
+    <table><thead><tr><th></th><th>Name</th><th>Set</th><th>Finish</th><th class="r">Qty</th><th class="r">Paid each</th>
+      <th class="r">Market each</th><th class="r">Total</th><th></th></tr></thead><tbody>
+    ${c.rows.map(r => { const each = r.market ?? r.low; return `<tr data-pid="${r.product_id}" data-sub="${esc(r.subtype)}">
+      <td><img class="thumb" onerror="this.style.visibility='hidden'" src="${esc(r.image_url)}" alt=""></td>
+      <td class="name">${esc(r.name)} ${r.is_sealed ? '<span class="pill">Sealed</span>' : ''}</td><td>${esc(r.set_name)}</td><td>${esc(r.subtype)}</td>
+      <td class="r"><input class="num" type="number" min="1" value="${r.qty}" data-id="${r.id}" data-paid="${r.paid ?? ''}" style="width:64px"></td>
+      <td class="r">${money(r.paid)}</td><td class="r">${money(each)}</td><td class="r"><b>${money(each == null ? null : each * r.qty)}</b></td>
+      <td><button class="btn small" data-del="${r.id}">Remove</button></td></tr>`; }).join('')}
+    </tbody></table>`;
+  document.querySelectorAll('#collectionBody input[data-id]').forEach(inp => {
+    inp.onclick = e => e.stopPropagation();
+    inp.onchange = async () => { await post('/api/collection', { id: +inp.dataset.id, qty: +inp.value || 1, paid: inp.dataset.paid ? +inp.dataset.paid : null }); loadCollection(); };
+  });
+  document.querySelectorAll('#collectionBody [data-del]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); await api('/api/collection?id=' + b.dataset.del, { method: 'DELETE' }); loadCollection();
+  });
+  document.querySelectorAll('#collectionBody tbody tr').forEach(tr => tr.onclick = () => openDetail(+tr.dataset.pid, tr.dataset.sub));
+}
+
+// ----------------------------------------------------------------- watch
+async function loadWatch() {
+  const w = await api('/api/watch');
+  if (!w.length) {
+    $('#watchBody').innerHTML = `<div class="empty">No price alerts yet. Open any card or product in Browse, enter a target price, and press "Watch". You'll get a desktop notification when it drops to your target.</div>`;
+    return;
+  }
+  $('#watchBody').innerHTML = `<p class="note">The app checks for new prices every few hours while it's open and alerts you when the market price reaches your target.</p>
+    <table><thead><tr><th></th><th>Name</th><th>Set</th><th>Finish</th><th class="r">Target</th><th class="r">Market now</th><th>Status</th><th></th></tr></thead><tbody>
+    ${w.map(r => `<tr data-pid="${r.product_id}" data-sub="${esc(r.subtype)}">
+      <td><img class="thumb" onerror="this.style.visibility='hidden'" src="${esc(r.image_url)}" alt=""></td><td class="name">${esc(r.name)}</td><td>${esc(r.set_name)}</td><td>${esc(r.subtype)}</td>
+      <td class="r">${money(r.target)}</td><td class="r"><b>${money(r.market ?? r.low)}</b></td>
+      <td>${r.triggered_on ? `<span class="up">Hit ${money(r.triggered_price)} on ${r.triggered_on.slice(0, 10)}</span>` : '<span class="muted">Waiting</span>'}</td>
+      <td>${r.triggered_on ? `<button class="btn small" data-reset="${r.id}">Re-arm</button> ` : ''}<button class="btn small" data-del="${r.id}">Remove</button></td></tr>`).join('')}
+    </tbody></table>`;
+  document.querySelectorAll('#watchBody [data-del]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); await api('/api/watch?id=' + b.dataset.del, { method: 'DELETE' }); loadWatch();
+  });
+  document.querySelectorAll('#watchBody [data-reset]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); await post('/api/watch/reset', { id: +b.dataset.reset }); loadWatch();
+  });
+  document.querySelectorAll('#watchBody tbody tr').forEach(tr => tr.onclick = () => openDetail(+tr.dataset.pid, tr.dataset.sub));
+}
+
+// ----------------------------------------------------------- app updates
+let appVersion = null;
+async function checkAppUpdate() {
+  try {
+    const u = await api('/api/update');
+    appVersion = u.current;
+    const b = $('#appUpdateBtn');
+    b.hidden = !u.available;
+    if (u.available) b.textContent = `Update app to ${u.latest}`;
+  } catch (e) {}
+}
+$('#appUpdateBtn').onclick = async () => {
+  const b = $('#appUpdateBtn');
+  b.disabled = true; b.textContent = 'Updating...';
+  try { await post('/api/update'); }
+  catch (e) { b.disabled = false; b.textContent = 'Update app'; $('#banner').innerHTML = `<div class="banner err">Update failed: ${esc(e.message)}. Your app and data are unchanged.</div>`; return; }
+  $('#banner').innerHTML = '<div class="banner">Updating and restarting the app. This page will reload by itself in a few seconds.</div>';
+  const old = appVersion;
+  const wait = setInterval(async () => {
+    try { const s = await api('/api/status'); if (s.version !== old) { clearInterval(wait); location.reload(); } } catch (e) {}
+  }, 1500);
+};
+checkAppUpdate();
+setInterval(checkAppUpdate, 6 * 60 * 60 * 1000);
+
+// ------------------------------------------------------------------ boot
+(async () => { const s = await loadStatus(); wasRunning = s.refresh.running; await loadFilters(); reload(); })();
+</script>
+</body>
+</html>
