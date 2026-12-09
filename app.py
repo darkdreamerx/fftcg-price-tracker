@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"
@@ -748,6 +748,27 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(length) or b"{}")
 
+    def blocked(self, path):
+        """Only this app's own page may use the app.
+
+        * The Host check stops other websites from reaching it through
+          "DNS rebinding" tricks.
+        * The X-FFTCG header can only be sent by this app's page: browsers
+          refuse to let another website add it to a request to this address,
+          so other sites can't change settings or use up your searches."""
+        host = (self.headers.get("Host") or "").lower()
+        if host not in ("127.0.0.1:%d" % PORT, "localhost:%d" % PORT):
+            return True
+        # Read-only status stays open so a page from an older version can
+        # still notice the app restarting after an update.
+        if path.startswith("/api/") and path not in ("/api/collection.csv", "/api/status") \
+                and self.headers.get("X-FFTCG") != "1":
+            return True
+        return False
+
+    def deny(self):
+        self.send_json({"error": "forbidden"}, 403)
+
     def route(self):
         u = urllib.parse.urlparse(self.path)
         params = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -755,6 +776,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, params = self.route()
+        if self.blocked(path):
+            return self.deny()
         try:
             if path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "index.html"), "rb") as f:
@@ -818,6 +841,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path, _ = self.route()
+        if self.blocked(path):
+            return self.deny()
         try:
             data = self.read_json()
             if path == "/api/refresh":
@@ -877,6 +902,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path, params = self.route()
+        if self.blocked(path):
+            return self.deny()
         try:
             if path == "/api/collection":
                 x("DELETE FROM collection WHERE id=?", (int(params["id"]),))

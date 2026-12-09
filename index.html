@@ -135,7 +135,8 @@
 const $ = s => document.querySelector(s);
 const money = v => v == null ? '<span class="muted">-</span>' : '$' + Number(v).toFixed(2);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const api = async (path, opts) => {
+const api = async (path, opts = {}) => {
+  opts.headers = Object.assign({ 'X-FFTCG': '1' }, opts.headers || {});
   const r = await fetch(path, opts);
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || r.statusText);
