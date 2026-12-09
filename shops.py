@@ -26,9 +26,15 @@ CARDMARKET_URL = "https://www.cardmarket.com/en/FinalFantasy"
 CARDMARKET_GAME = 9  # Final Fantasy on Cardmarket's public data downloads
 CARDMARKET_FILES = "https://downloads.s3.cardmarket.com/productCatalog"
 
+CC_SHOPS = [  # known Crystal Commerce stores selling FFTCG singles
+    "https://carte.levalet.com",
+    "https://www.atlascollectables.com",
+    "https://www.sequencecomics.ca",
+]
+
 # Starting list, verified as readable. Bump SEED_VERSION when adding shops so
 # existing installs pick up the new ones.
-SEED_VERSION = 4
+SEED_VERSION = 5
 DEFAULT_SHOPS = [
     # Marketplaces (many sellers each)
     CARDMARKET_URL,                              # Europe, thousands of sellers (EUR)
@@ -89,7 +95,7 @@ DEFAULT_SHOPS = [
     "https://en.chitoroshop.com/collections/final-fantasy-trading-cards",     # Japan
     "https://www.1collectibles.com/collections/final-fantasy",          # Asia
     "https://www.tcgcanucks.ca",                                        # Canada
-]
+] + CC_SHOPS  # Crystal Commerce: checked during "Search the web" only
 
 FF_WORDS = re.compile(r"final\s*fantan?sy|fftcg|ff\s*tcg", re.I)
 NOT_FFTCG = re.compile(r"magic|mtg|gathering|commander|secret\s*lair", re.I)
@@ -301,6 +307,8 @@ def read_shop(url, ctx, progress=None):
         return name, "WooCommerce", currency, items
     except Exception:
         pass
+    if is_crystal_commerce(base, ctx):
+        raise CrystalCommerceShop()
     raise RuntimeError("couldn't read this shop. It may be down, or built on a website "
                        "type that isn't supported yet (Shopify and WooCommerce shops work)")
 
@@ -598,3 +606,120 @@ def read_any_page(url, ctx):
         except Exception:
             pass
     return found
+
+
+# ------------------------------------------ ask a shop directly (live search)
+
+_currency_cache = {}
+
+
+def shop_currency(base, ctx):
+    if base not in _currency_cache:
+        try:
+            meta = get_json(base + "/meta.json", ctx, tries=1)
+            _currency_cache[base] = (meta.get("currency") or "").upper() or None \
+                if isinstance(meta, dict) else None
+        except Exception:
+            _currency_cache[base] = None
+    return _currency_cache[base]
+
+
+def _to_price(v):
+    if v is None:
+        return None
+    if isinstance(v, int):  # some Shopify endpoints give cents
+        return v / 100.0
+    try:
+        return float(str(v).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def search_shop(base, query, ctx):
+    """Use a shop's own search to find a card. Returns (platform, [items]) where
+    items are dicts with title, url, price, currency, in_stock. Raises if the
+    shop can't be searched this way."""
+    q = urllib.parse.quote(query)
+    # Shopify predictive search
+    try:
+        data = get_json("%s/search/suggest.json?q=%s&resources[type]=product"
+                        "&resources[limit]=10" % (base, q), ctx, tries=1)
+        prods = ((data.get("resources") or {}).get("results") or {}).get("products")
+        if prods is not None:
+            cur = shop_currency(base, ctx)
+            out = []
+            for p in prods:
+                price = _to_price(p.get("price") or p.get("price_min"))
+                if not price:
+                    continue
+                link = p.get("url") or ""
+                link = urllib.parse.urljoin(base + "/", link.split("?")[0])
+                out.append({"title": p.get("title") or "", "url": link, "price": price,
+                            "currency": cur, "in_stock": bool(p.get("available"))})
+            return "Shopify", out
+    except Exception:
+        pass
+    # WooCommerce Store API
+    data = get_json("%s/wp-json/wc/store/v1/products?search=%s&per_page=10" % (base, q),
+                    ctx, tries=1)
+    out = []
+    for p in data if isinstance(data, list) else []:
+        pr = p.get("prices") or {}
+        minor = int(pr.get("currency_minor_unit") or 2)
+        price = float(pr.get("price") or 0) / (10 ** minor)
+        if price:
+            out.append({"title": p.get("name") or "", "url": p.get("permalink") or base,
+                        "price": price, "currency": (pr.get("currency_code") or "").upper() or None,
+                        "in_stock": bool(p.get("is_in_stock"))})
+    return "WooCommerce", out
+
+
+# ------------------------------------------- Crystal Commerce (live search only)
+
+
+
+class CrystalCommerceShop(Exception):
+    """Raised by read_shop: this shop is only checked during live search."""
+
+
+def is_crystal_commerce(base, ctx):
+    try:
+        return "crystalcommerce" in get_text(base + "/", ctx, limit=200_000).lower()
+    except Exception:
+        return False
+
+
+def parse_cc_list(html, base):
+    """Product tiles on a Crystal Commerce search or category page."""
+    out = []
+    for block in html.split('<li class="product"')[1:]:
+        block = block.split("</li>", 1)[0] if "</li>" in block else block
+        name_m = re.search(r'<h4[^>]*class="name[^"]*"[^>]*title="([^"]*)"', block) or \
+            re.search(r'<h4[^>]*class="name[^"]*"[^>]*>([^<]*)<', block)
+        link_m = re.search(r'href="(/catalog/[^"]+)"', block)
+        if not name_m or not link_m:
+            continue
+        offers = []
+        for form in CC_FORM_RE.findall(block):
+            attrs = {k.lower(): unescape_html(v) for k, v in CC_ATTR_RE.findall(form)}
+            price, cur = split_price(attrs.get("price"))
+            if price:
+                offers.append((price, cur))
+        in_stock = bool(offers) and "in-stock" in block
+        if not offers:
+            m = CC_PRICE_RE.search(block)
+            price, cur = split_price(m.group(1)) if m else (None, None)
+            if price:
+                offers.append((price, cur))
+        if not offers:
+            continue
+        price, cur = min(offers)
+        out.append({"title": unescape_html(name_m.group(1)).strip(),
+                    "url": base + unescape_html(link_m.group(1)),
+                    "price": price, "currency": cur, "in_stock": in_stock})
+    return out
+
+
+def search_crystal_commerce(base, query, ctx):
+    html = get_text("%s/products/search?q=%s&c=1" % (base, urllib.parse.quote(query)), ctx)
+    return parse_cc_list(html, base)

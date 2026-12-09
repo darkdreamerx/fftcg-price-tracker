@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import shops
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 # Where the Update button gets new versions (a public GitHub repo: "owner/name").
 UPDATE_REPO = os.environ.get("FFTCG_UPDATE_REPO", "darkdreamerx/fftcg-price-tracker")
 UPDATE_BRANCH = "main"
@@ -438,6 +438,11 @@ def refresh_shops(only_id=None):
                   "listings=?, matched=? WHERE id=?",
                   (name, platform_name, currency, now_iso(), note, len(items), len(rows),
                    shop["id"]))
+            except shops.CrystalCommerceShop:
+                x("UPDATE shops SET last_run=?, platform=?, status=?, matched=0 WHERE id=?",
+                  (now_iso(), "Crystal Commerce",
+                   'Checked when you use "Search the web" (this shop blocks daily checks)',
+                   shop["id"]))
             except Exception as e:
                 x("UPDATE shops SET last_run=?, status=? WHERE id=?",
                   (now_iso(), "Problem: %s" % e, shop["id"]))
@@ -468,7 +473,14 @@ def shops_due():
 
 
 def web_search(product_id, subtype):
-    """Search the web for one product and read prices from the shop pages found."""
+    """Find a card on shops across the web.
+
+    1. Search the web a couple of different ways (2 Brave searches).
+    2. For every shop that turns up, ask the shop's own search for this exact
+       card (Shopify and WooCommerce), which finds it even when the web result
+       was a different page of that shop.
+    3. For other shops, read the page the web search found.
+    Every listing is checked against the card number (or set, for sealed)."""
     key = meta_get("brave_key")
     if not key:
         return {"error": "no_key"}
@@ -476,45 +488,122 @@ def web_search(product_id, subtype):
     if not item:
         return {"error": "Product not found."}
     name = re.sub(r"\s*\([^)]*\)", "", item["name"] or "").strip()
-    if not item["is_sealed"]:
-        name = re.sub(r"\s+EX$", "", name)  # TCGplayer adds "EX"; shops usually don't
-    if item["is_sealed"]:
-        query = '"%s" final fantasy tcg' % name
+    sealed = bool(item["is_sealed"])
+    number = (item["number"] or "").upper()
+    base_num = shops.base_number(number)
+    foil = " foil" if subtype == "Foil" else ""
+    if sealed:
+        name_q = name
+        queries = ['"%s" final fantasy tcg' % name,
+                   '%s final fantasy trading card game buy' % name]
+        shop_query = name
     else:
-        query = '"%s" %s final fantasy tcg%s' % (item["number"] or "", name,
-                                                 " foil" if subtype == "Foil" else "")
+        name = re.sub(r"\s+EX$", "", name)  # TCGplayer adds "EX"; shops usually don't
+        queries = ['"%s" %s fftcg%s' % (base_num, name, foil),
+                   '%s %s "final fantasy" tcg single%s' % (name, number, foil)]
+        shop_query = base_num
     ctx = ssl_context()
-    results = shops.brave_search(query, key, ctx)
-    rates = json.loads(meta_get("fx_rates") or "{}")
-    tracked = {urllib.parse.urlparse(r["url"]).netloc.lower() for r in shop_list()}
-    base_num = shops.base_number((item["number"] or "").upper())
-
-    def check(r):
-        try:
-            found = shops.read_any_page(r["url"], ctx)
-        except Exception:
-            found = None
-        if not found:
-            return None
-        cur = found.get("currency") or "USD"
-        rate = 1.0 if cur == "USD" else rates.get(cur)
-        text = (found["title"] + " " + r["title"]).upper()
-        relevant = (base_num and base_num in text) or (
-            item["is_sealed"] and shops.norm(name) in shops.norm(text))
-        if relevant and ("FOIL" in text) != (subtype == "Foil") and not item["is_sealed"]:
-            relevant = False  # foil listing for a normal card, or the other way round
-        return {"shop": r["host"], "url": r["url"], "title": found["title"],
-                "price": found["price"], "currency": cur,
-                "price_usd": round(found["price"] / rate, 2) if rate else None,
-                "in_stock": found["in_stock"], "relevant": bool(relevant),
-                "tracked": r["host"] in tracked}
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        found = [f for f in pool.map(check, results) if f]
-    found.sort(key=lambda f: (not f["relevant"], not f["in_stock"],
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        batches = list(pool.map(lambda qq: shops.brave_search(qq, key, ctx), queries))
+    results, seen = [], set()
+    for batch in batches:
+        for r in batch:
+            if r["url"] not in seen:
+                seen.add(r["url"])
+                results.append(r)
+    by_host = {}
+    for r in results:
+        by_host.setdefault(r["host"], []).append(r)
+
+    rates = json.loads(meta_get("fx_rates") or "{}")
+    tracked = {urllib.parse.urlparse(s["url"]).netloc.lower() for s in shop_list()}
+    set_name = shops.norm(item.get("set_name") or "")
+
+    def relevant(title):
+        t = (title or "").upper()
+        if sealed:
+            kind = shops.sealed_kind(name)
+            return (shops.norm(name) in shops.norm(title) or set_name and set_name in shops.norm(title)) \
+                and (not kind or shops.sealed_kind(title) == kind)
+        m = shops.NUMBER_RE.search(t)
+        if not m or shops.base_number(m.group(1).upper()) != base_num:
+            return False
+        return ("FOIL" in t) == (subtype == "Foil")
+
+    stats = {"blocked": 0, "no_price": 0, "other_cards": 0}
+
+    def per_host(host):
+        hits = by_host[host]
+        base = "https://" + host
+        listings = []
+        try:
+            platform_name, listings = shops.search_shop(base, shop_query, ctx)
+        except Exception:
+            platform_name = None
+        if not platform_name:
+            for r in hits[:3]:
+                try:
+                    found = shops.read_any_page(r["url"], ctx)
+                except Exception:
+                    stats["blocked"] += 1
+                    continue
+                if not found:
+                    stats["no_price"] += 1
+                    continue
+                found["url"] = r["url"]
+                found["title"] = found["title"] or r["title"]
+                listings.append(found)
+        out = []
+        for f in listings:
+            ok = relevant(f["title"])
+            if not ok:
+                stats["other_cards"] += 1
+                continue
+            cur = f.get("currency") or "USD"
+            rate = 1.0 if cur == "USD" else rates.get(cur)
+            out.append({"shop": host, "url": f["url"], "title": f["title"],
+                        "price": f["price"], "currency": cur,
+                        "price_usd": round(f["price"] / rate, 2) if rate else None,
+                        "in_stock": bool(f["in_stock"]), "relevant": True,
+                        "tracked": host in tracked})
+        return out
+
+    hosts = list(by_host)[:30]
+
+    def per_cc(base):
+        try:
+            listings = shops.search_crystal_commerce(base, shop_query, ctx)
+        except Exception:
+            stats["blocked"] += 1
+            return []
+        host = urllib.parse.urlparse(base).netloc
+        out = []
+        for f in listings:
+            if not relevant(f["title"]):
+                continue
+            cur = f.get("currency") or "USD"
+            rate = 1.0 if cur == "USD" else rates.get(cur)
+            out.append({"shop": host, "url": f["url"], "title": f["title"],
+                        "price": f["price"], "currency": cur,
+                        "price_usd": round(f["price"] / rate, 2) if rate else None,
+                        "in_stock": bool(f["in_stock"]), "relevant": True, "tracked": True})
+        return out
+
+    cc_bases = sorted({shops.normalize_url(s["url"])[0] for s in shop_list()
+                       if s.get("platform") == "Crystal Commerce"} | set(
+                           shops.normalize_url(u)[0] for u in shops.CC_SHOPS))
+    cc_hosts = {urllib.parse.urlparse(b).netloc for b in cc_bases}
+    hosts = [h for h in hosts if h not in cc_hosts]
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        found = [f for group in pool.map(per_host, hosts) for f in group]
+        found += [f for group in pool.map(per_cc, cc_bases) for f in group]
+    hosts += list(cc_hosts)
+    found.sort(key=lambda f: (not f["in_stock"],
                               f["price_usd"] if f["price_usd"] is not None else 1e9))
-    return {"query": query, "searched": len(results), "results": found}
+    return {"query": " | ".join(queries), "searched": len(results), "shops": len(hosts),
+            "results": found, "stats": stats}
 
 
 def shop_list():

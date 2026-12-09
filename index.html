@@ -332,7 +332,9 @@ async function webSearch(id, subtype) {
   $('#d-web').disabled = false;
   if (d.error === 'no_key') { $('#d-webmsg').innerHTML = 'Live web search needs a free Brave Search key. Add it in the Shops tab.'; return; }
   if (d.error) { $('#d-webmsg').textContent = 'Search failed: ' + d.error; return; }
-  $('#d-webmsg').textContent = `Checked ${d.searched} web result(s), found ${d.results.length} with a price.`;
+  const st = d.stats || {};
+  const notes = [st.other_cards ? `${st.other_cards} other card(s) skipped` : '', st.blocked ? `${st.blocked} page(s) blocked us` : '', st.no_price ? `${st.no_price} page(s) had no readable price` : ''].filter(Boolean).join(', ');
+  $('#d-webmsg').textContent = `Checked ${d.shops} shop(s) from ${d.searched} web results: ${d.results.length} listing(s) for this ${subtype === 'Foil' ? 'foil ' : ''}card.` + (notes ? ` (${notes})` : '');
   if (!d.results.length) { $('#d-webres').innerHTML = ''; return; }
   $('#d-webres').innerHTML = `<table style="margin:8px 0"><tbody>${d.results.map((r, i) => `<tr data-u="${esc(r.url)}" style="${r.relevant ? '' : 'opacity:.55'}">
       <td>${esc(r.shop)}</td><td class="name note">${esc(r.title)}${r.relevant ? '' : ' <span class="pill">may not be this card</span>'}</td>
@@ -360,7 +362,7 @@ async function loadLiveBox() {
 async function loadShops() {
   loadLiveBox();
   const all = await api('/api/shops');
-  const dud = s => s.last_run && ((s.status || '').startsWith('Problem') || !s.matched);
+  const dud = s => s.last_run && s.platform !== 'Crystal Commerce' && ((s.status || '').startsWith('Problem') || !s.matched);
   const hidden = all.filter(dud);
   const list = showHidden ? all : all.filter(s => !dud(s));
   const working = all.filter(s => s.matched > 0).length;
